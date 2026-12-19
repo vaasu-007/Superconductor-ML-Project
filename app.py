@@ -1,332 +1,690 @@
 import streamlit as st
 import pandas as pd
+import numpy as np
 import plotly.express as px
-import plotly.graph_objects as go
 import os
 
-# ---------------- PAGE CONFIGURATION ----------------
+# --------------------------------------------------
+# PAGE CONFIGURATION
+# --------------------------------------------------
 
 st.set_page_config(
     page_title="Superconductor ML Dashboard",
     page_icon="⚛️",
-    layout="wide"
+    layout="wide",
+    initial_sidebar_state="expanded"
 )
 
-# ---------------- CUSTOM CSS ----------------
+# --------------------------------------------------
+# CUSTOM CSS
+# --------------------------------------------------
 
 st.markdown("""
 <style>
-.main {
-    background-color: #f5f7fb;
-}
-[data-testid="stMetric"] {
-    background-color: white;
-    padding: 20px;
-    border-radius: 12px;
-    border: 1px solid #e5e7eb;
-}
-h1 {
-    color: #17365d;
-}
-h2, h3 {
-    color: #24527a;
-}
+    .stApp {
+        background-color: #f4f7fb;
+    }
+
+    .main-header {
+        background: linear-gradient(120deg, #102a43, #176b87);
+        padding: 30px;
+        border-radius: 15px;
+        color: white;
+        margin-bottom: 25px;
+    }
+
+    .main-header h1 {
+        color: white;
+        font-size: 32px;
+        margin-bottom: 8px;
+    }
+
+    .main-header p {
+        color: #d9eaf2;
+        font-size: 16px;
+    }
+
+    .section-title {
+        color: #102a43;
+        font-size: 25px;
+        font-weight: 700;
+        margin-top: 15px;
+        margin-bottom: 15px;
+    }
+
+    div[data-testid="stMetric"] {
+        background-color: white;
+        border: 1px solid #e1e8ef;
+        padding: 18px;
+        border-radius: 12px;
+        box-shadow: 0 2px 8px rgba(0,0,0,0.04);
+    }
+
+    .info-card {
+        background-color: white;
+        padding: 20px;
+        border-radius: 12px;
+        border: 1px solid #e1e8ef;
+        margin-bottom: 15px;
+    }
+
+    .footer {
+        text-align: center;
+        color: #64748b;
+        padding: 20px;
+        margin-top: 35px;
+        border-top: 1px solid #dce4ec;
+    }
+
+    .prediction-box {
+        background: #e8f5f5;
+        border-left: 5px solid #168b8b;
+        padding: 20px;
+        border-radius: 10px;
+        margin-top: 20px;
+    }
 </style>
 """, unsafe_allow_html=True)
 
-# ---------------- LOAD DATA ----------------
+
+# --------------------------------------------------
+# LOAD DATASET
+# --------------------------------------------------
 
 @st.cache_data
 def load_data():
     return pd.read_csv("train.csv")
 
+
+# --------------------------------------------------
+# LOAD EXPORTED RANDOM FOREST MODEL
+# --------------------------------------------------
+
+@st.cache_resource
+def load_exported_model():
+
+    forest = np.load("forest_inference.npz")
+    feature_names = np.load("feature_names.npy", allow_pickle=True)
+
+    return forest, feature_names
+
+
+# --------------------------------------------------
+# RANDOM FOREST PREDICTION FUNCTION
+# --------------------------------------------------
+
+def predict_temperature(sample, forest):
+
+    predictions = []
+
+    number_of_trees = len([
+        key for key in forest.files if key.startswith("left_")
+    ])
+
+    for i in range(number_of_trees):
+
+        left = forest[f"left_{i}"]
+        right = forest[f"right_{i}"]
+        feature = forest[f"feature_{i}"]
+        threshold = forest[f"threshold_{i}"]
+        value = forest[f"value_{i}"]
+
+        node = 0
+
+        while left[node] != -1:
+
+            feature_index = feature[node]
+
+            if sample[feature_index] <= threshold[node]:
+                node = left[node]
+            else:
+                node = right[node]
+
+        predictions.append(value[node])
+
+    return float(np.mean(predictions))
+
+
+# --------------------------------------------------
+# LOAD PROJECT FILES
+# --------------------------------------------------
+
 try:
     df = load_data()
-except Exception as e:
-    st.error(f"Unable to load train.csv: {e}")
+except Exception as error:
+    st.error(f"Unable to load train.csv: {error}")
     st.stop()
 
-# ---------------- SIDEBAR NAVIGATION ----------------
 
-st.sidebar.title("⚛️ Superconductor ML")
-st.sidebar.caption("Machine Learning Dashboard")
+# --------------------------------------------------
+# SIDEBAR NAVIGATION
+# --------------------------------------------------
+
+st.sidebar.markdown("## ⚛️ Superconductor ML")
+st.sidebar.markdown("---")
 
 page = st.sidebar.radio(
     "Navigation",
     [
-        "🏠 Project Overview",
-        "📊 Dataset Overview",
-        "📈 Data Visualization",
-        "🤖 Model Comparison",
-        "⭐ Feature Importance",
-        "🔮 Prediction"
+        "Project Overview",
+        "Dataset Overview",
+        "Data Visualization",
+        "Model Comparison",
+        "Feature Importance",
+        "Prediction"
     ]
 )
 
-# ---------------- HEADER ----------------
+st.sidebar.markdown("---")
+st.sidebar.info(
+    "Machine Learning project for predicting "
+    "the critical temperature of superconducting materials."
+)
 
-st.title("⚛️ Superconductor Critical Temperature Prediction")
-st.caption("Machine Learning | Data Analysis | Model Evaluation")
-st.divider()
 
-# ---------------- PROJECT OVERVIEW ----------------
+# --------------------------------------------------
+# COMMON HEADER
+# --------------------------------------------------
 
-if page == "🏠 Project Overview":
+st.markdown("""
+<div class="main-header">
+    <h1>⚛️ Superconductor Critical Temperature Prediction</h1>
+    <p>Machine Learning Dashboard | Regression Analysis</p>
+</div>
+""", unsafe_allow_html=True)
 
-    st.header("Welcome to the Superconductor ML Dashboard")
 
-    st.write("""
-    This project uses Machine Learning to predict the critical
-    temperature of superconducting materials based on their
-    physical and chemical properties.
-    """)
+# ==================================================
+# PAGE 1: PROJECT OVERVIEW
+# ==================================================
 
-    st.subheader("Dashboard Highlights")
+if page == "Project Overview":
 
-    col1, col2, col3 = st.columns(3)
-
-    col1.metric("Total Records", f"{len(df):,}")
-    col2.metric("Input Features", df.shape[1] - 1)
-    col3.metric(
-        "Maximum Critical Temperature",
-        f"{df['critical_temp'].max():.2f} K"
+    st.markdown(
+        '<div class="section-title">Project Overview</div>',
+        unsafe_allow_html=True
     )
 
-    st.divider()
+    st.markdown("""
+    <div class="info-card">
+        <h3>About the Project</h3>
+        This project uses Machine Learning techniques to predict
+        the critical temperature of superconducting materials
+        using their numerical material properties.
+    </div>
+    """, unsafe_allow_html=True)
 
-    st.subheader("Machine Learning Algorithms")
+    st.markdown("### What is Superconductivity?")
+
+    st.write("""
+    Superconductivity is a physical phenomenon in which certain
+    materials exhibit zero electrical resistance below a specific
+    temperature known as the critical temperature.
+    """)
+
+    st.markdown("### Project Objectives")
 
     col1, col2 = st.columns(2)
 
     with col1:
-        st.info("### Linear Regression\nA baseline regression algorithm.")
+        st.markdown("""
+        - Explore the superconductors dataset.
+        - Understand material properties.
+        - Perform data visualization.
+        - Prepare data for Machine Learning.
+        """)
 
     with col2:
-        st.success("### Random Forest Regression\nAn ensemble learning algorithm.")
+        st.markdown("""
+        - Train regression models.
+        - Compare model performance.
+        - Identify important features.
+        - Predict critical temperature.
+        """)
 
-    st.subheader("Project Objective")
+    st.markdown("### Machine Learning Algorithms")
 
-    st.write("""
-    - Analyze superconducting material properties.
-    - Explore relationships between material features and critical temperature.
-    - Train and evaluate regression models.
-    - Compare model performance using evaluation metrics.
-    """)
+    col1, col2 = st.columns(2)
+
+    with col1:
+        st.markdown("""
+        <div class="info-card">
+            <h4>Linear Regression</h4>
+            A regression algorithm that models the relationship
+            between input features and the target variable.
+        </div>
+        """, unsafe_allow_html=True)
+
+    with col2:
+        st.markdown("""
+        <div class="info-card">
+            <h4>Random Forest Regression</h4>
+            An ensemble learning algorithm that combines
+            predictions from multiple decision trees.
+        </div>
+        """, unsafe_allow_html=True)
 
 
-# ---------------- DATASET OVERVIEW ----------------
+# ==================================================
+# PAGE 2: DATASET OVERVIEW
+# ==================================================
 
-elif page == "📊 Dataset Overview":
+elif page == "Dataset Overview":
 
-    st.header("Dataset Overview")
+    st.markdown(
+        '<div class="section-title">Dataset Overview</div>',
+        unsafe_allow_html=True
+    )
+
+    total_records = len(df)
+    total_columns = len(df.columns)
+    missing_values = int(df.isnull().sum().sum())
+    duplicates = int(df.duplicated().sum())
 
     col1, col2, col3, col4 = st.columns(4)
 
-    col1.metric("Total Records", f"{df.shape[0]:,}")
-    col2.metric("Total Columns", df.shape[1])
-    col3.metric("Input Features", df.shape[1] - 1)
-    col4.metric("Missing Values", int(df.isnull().sum().sum()))
+    col1.metric("Total Records", f"{total_records:,}")
+    col2.metric("Total Columns", total_columns)
+    col3.metric("Missing Values", missing_values)
+    col4.metric("Duplicate Rows", duplicates)
 
-    st.divider()
+    st.markdown("### Dataset Preview")
 
-    st.subheader("Dataset Preview")
-
-    st.dataframe(df.head(20), use_container_width=True)
-
-    st.subheader("Statistical Summary")
-
-    st.dataframe(df.describe(), use_container_width=True)
-
-    st.subheader("Missing Values")
-
-    missing = df.isnull().sum()
     st.dataframe(
-        missing[missing > 0].rename("Missing Values"),
+        df.head(10),
+        use_container_width=True
+    )
+
+    st.markdown("### Dataset Information")
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        st.write("**Number of input features:**", total_columns - 1)
+        st.write("**Target variable:** `critical_temp`")
+
+    with col2:
+        st.write("**Dataset shape:**", df.shape)
+        st.write("**Missing values:**", missing_values)
+
+    st.markdown("### Statistical Summary")
+
+    st.dataframe(
+        df.describe().T,
         use_container_width=True
     )
 
 
-# ---------------- DATA VISUALIZATION ----------------
+# ==================================================
+# PAGE 3: DATA VISUALIZATION
+# ==================================================
 
-elif page == "📈 Data Visualization":
+elif page == "Data Visualization":
 
-    st.header("Exploratory Data Analysis")
+    st.markdown(
+        '<div class="section-title">Data Visualization</div>',
+        unsafe_allow_html=True
+    )
 
-    st.subheader("1. Critical Temperature Distribution")
+    st.write(
+        "Explore the distribution and relationships "
+        "between superconducting material properties."
+    )
 
-    fig1 = px.histogram(
+    st.markdown("### Critical Temperature Distribution")
+
+    fig = px.histogram(
         df,
         x="critical_temp",
-        nbins=40,
+        nbins=50,
         title="Distribution of Critical Temperature",
         labels={"critical_temp": "Critical Temperature (K)"}
     )
 
-    st.plotly_chart(fig1, use_container_width=True)
-
-    st.subheader("2. Critical Temperature Boxplot")
-
-    fig2 = px.box(
-        df,
-        y="critical_temp",
-        title="Critical Temperature Boxplot"
+    fig.update_layout(
+        template="plotly_white",
+        xaxis_title="Critical Temperature (K)",
+        yaxis_title="Number of Materials"
     )
 
-    st.plotly_chart(fig2, use_container_width=True)
+    st.plotly_chart(fig, use_container_width=True)
 
-    st.subheader("3. Feature vs Critical Temperature")
+    st.markdown("### Critical Temperature Boxplot")
 
-    feature = st.selectbox(
+    fig = px.box(
+        df,
+        y="critical_temp",
+        title="Critical Temperature Boxplot",
+        labels={"critical_temp": "Critical Temperature (K)"}
+    )
+
+    fig.update_layout(template="plotly_white")
+
+    st.plotly_chart(fig, use_container_width=True)
+
+    st.markdown("### Feature Relationship")
+
+    available_features = [
+        "mean_atomic_mass",
+        "mean_atomic_radius",
+        "mean_Density",
+        "mean_ElectronAffinity",
+        "mean_FusionHeat",
+        "mean_ThermalConductivity",
+        "mean_Valence"
+    ]
+
+    selected_feature = st.selectbox(
         "Select a feature",
-        [col for col in df.columns if col != "critical_temp"]
+        available_features
     )
 
-    fig3 = px.scatter(
+    fig = px.scatter(
         df,
-        x=feature,
+        x=selected_feature,
         y="critical_temp",
-        opacity=0.5,
-        title=f"{feature} vs Critical Temperature"
+        title=f"{selected_feature} vs Critical Temperature",
+        labels={
+            selected_feature: selected_feature,
+            "critical_temp": "Critical Temperature (K)"
+        },
+        opacity=0.5
     )
 
-    st.plotly_chart(fig3, use_container_width=True)
+    fig.update_layout(template="plotly_white")
 
-    st.subheader("4. Correlation Heatmap")
+    st.plotly_chart(fig, use_container_width=True)
 
-    selected_features = st.multiselect(
-        "Select features for correlation analysis",
-        df.columns.tolist(),
-        default=[
-            "mean_atomic_mass",
-            "mean_atomic_radius",
-            "mean_Density",
-            "mean_ElectronAffinity",
-            "mean_FusionHeat",
-            "mean_ThermalConductivity",
-            "mean_Valence",
-            "critical_temp"
-        ]
+    st.markdown("### Correlation Heatmap")
+
+    correlation_features = available_features + ["critical_temp"]
+
+    correlation = df[correlation_features].corr()
+
+    fig = px.imshow(
+        correlation,
+        text_auto=".2f",
+        aspect="auto",
+        title="Correlation Between Selected Features"
     )
 
-    if len(selected_features) >= 2:
+    fig.update_layout(template="plotly_white")
 
-        corr = df[selected_features].corr()
+    st.plotly_chart(fig, use_container_width=True)
 
-        fig4 = px.imshow(
-            corr,
-            text_auto=".2f",
-            color_continuous_scale="RdBu_r",
-            zmin=-1,
-            zmax=1,
-            title="Feature Correlation Heatmap"
+
+# ==================================================
+# PAGE 4: MODEL COMPARISON
+# ==================================================
+
+elif page == "Model Comparison":
+
+    st.markdown(
+        '<div class="section-title">Model Comparison</div>',
+        unsafe_allow_html=True
+    )
+
+    st.write(
+        "Performance comparison between Linear Regression "
+        "and Random Forest Regression."
+    )
+
+    if os.path.exists("model_results.csv"):
+
+        results = pd.read_csv("model_results.csv")
+
+        st.markdown("### Model Performance Metrics")
+
+        st.dataframe(
+            results,
+            use_container_width=True
         )
 
-        st.plotly_chart(fig4, use_container_width=True)
+        st.markdown("### R² Score Comparison")
 
-    else:
-        st.warning("Select at least two features.")
+        if "Model" in results.columns and "R2" in results.columns:
 
-
-# ---------------- MODEL COMPARISON ----------------
-
-elif page == "🤖 Model Comparison":
-
-    st.header("Machine Learning Model Comparison")
-
-    results_file = "model_results.csv"
-
-    if os.path.exists(results_file):
-
-        results = pd.read_csv(results_file)
-
-        st.subheader("Model Performance Results")
-
-        st.dataframe(results, use_container_width=True)
-
-        st.subheader("Model Performance Comparison")
-
-        metric = st.selectbox(
-            "Choose Evaluation Metric",
-            ["R2 Score", "MAE", "MSE", "RMSE"]
-        )
-
-        if metric in results.columns:
-
-            fig5 = px.bar(
+            fig = px.bar(
                 results,
-                x=results.columns[0],
-                y=metric,
-                color=results.columns[0],
-                title=f"Model Comparison - {metric}",
+                x="Model",
+                y="R2",
+                title="R² Score Comparison",
                 text_auto=".4f"
             )
 
-            st.plotly_chart(fig5, use_container_width=True)
+            fig.update_layout(template="plotly_white")
 
-        st.info("""
-        Random Forest Regression performed better than Linear
-        Regression on the held-out test dataset in our experiment.
-        """)
+            st.plotly_chart(fig, use_container_width=True)
+
+        elif "Model" in results.columns and "R2 Score" in results.columns:
+
+            fig = px.bar(
+                results,
+                x="Model",
+                y="R2 Score",
+                title="R² Score Comparison",
+                text_auto=".4f"
+            )
+
+            fig.update_layout(template="plotly_white")
+
+            st.plotly_chart(fig, use_container_width=True)
+
+        st.markdown("### MAE Comparison")
+
+        if "Model" in results.columns and "MAE" in results.columns:
+
+            fig = px.bar(
+                results,
+                x="Model",
+                y="MAE",
+                title="Mean Absolute Error Comparison",
+                text_auto=".2f"
+            )
+
+            fig.update_layout(template="plotly_white")
+
+            st.plotly_chart(fig, use_container_width=True)
+
+        st.success(
+            "Random Forest Regression achieved better "
+            "performance on the evaluated test dataset."
+        )
 
     else:
-        st.warning("model_results.csv was not found in the project folder.")
+        st.warning(
+            "model_results.csv was not found in the project folder."
+        )
+
+    st.markdown("### Actual vs Predicted Values")
+
+    if os.path.exists("actual_vs_predicted.png"):
+
+        st.image(
+            "actual_vs_predicted.png",
+            use_container_width=True
+        )
+
+    else:
+        st.info("Actual vs Predicted graph is not available.")
 
 
-# ---------------- FEATURE IMPORTANCE ----------------
+# ==================================================
+# PAGE 5: FEATURE IMPORTANCE
+# ==================================================
 
-elif page == "⭐ Feature Importance":
+elif page == "Feature Importance":
 
-    st.header("Feature Importance Analysis")
+    st.markdown(
+        '<div class="section-title">Feature Importance</div>',
+        unsafe_allow_html=True
+    )
+
+    st.write("""
+    Feature importance helps identify which material properties
+    contribute most to the Random Forest model's predictions.
+    """)
 
     if os.path.exists("feature_importance.png"):
 
         st.image(
             "feature_importance.png",
-            caption="Top 15 Important Features from Random Forest",
             use_container_width=True
         )
 
-        st.write("""
-        Feature importance shows how useful different input features
-        were to the trained Random Forest model.
-
-        Higher importance indicates a greater contribution to the
-        model's predictions. It does not necessarily imply causation.
-        """)
-
     else:
-        st.warning("feature_importance.png was not found.")
+        st.warning("Feature importance graph was not found.")
 
-
-# ---------------- PREDICTION ----------------
-
-elif page == "🔮 Prediction":
-
-    st.header("Critical Temperature Prediction")
+    st.markdown("### Important Note")
 
     st.info("""
-    This section is reserved for predictions using the trained
-    Random Forest model. The model must be loaded successfully
-    before real predictions can be generated.
+    Feature importance represents the contribution of features
+    within the trained Random Forest model. It does not establish
+    a causal relationship between a material property and
+    critical temperature.
     """)
+
+
+# ==================================================
+# PAGE 6: PREDICTION
+# ==================================================
+
+elif page == "Prediction":
+
+    st.markdown(
+        '<div class="section-title">Predict Critical Temperature</div>',
+        unsafe_allow_html=True
+    )
 
     st.write("""
-    The prediction model uses 81 numerical material features
-    to estimate critical temperature in Kelvin.
+    Enter the material properties below to estimate the
+    critical temperature using the trained Random Forest model.
     """)
 
-    st.warning("""
-    Live prediction is not enabled yet. We will connect the
-    trained model after checking its compatibility with your
-    local Python environment.
-    """)
+    try:
+
+        forest, feature_names = load_exported_model()
+
+        feature_names = list(feature_names)
+
+        st.success("Random Forest prediction model loaded successfully.")
+
+        st.markdown("### Enter Material Properties")
+
+        st.info(
+            "The input fields are initialized with the median "
+            "values from the dataset. You can change them."
+        )
+
+        sample = []
+
+        # Divide the features into groups for easier input
+        group_size = 10
+
+        for start in range(0, len(feature_names), group_size):
+
+            group = feature_names[start:start + group_size]
+
+            group_number = (start // group_size) + 1
+
+            with st.expander(
+                f"Material Properties - Group {group_number}",
+                expanded=(group_number == 1)
+            ):
+
+                columns = st.columns(2)
+
+                for index, feature in enumerate(group):
+
+                    column = columns[index % 2]
+
+                    median_value = float(df[feature].median())
+                    minimum_value = float(df[feature].min())
+                    maximum_value = float(df[feature].max())
+
+                    if minimum_value == maximum_value:
+
+                        input_value = column.number_input(
+                            feature,
+                            value=median_value,
+                            key=f"feature_{feature}"
+                        )
+
+                    else:
+
+                        input_value = column.number_input(
+                            feature,
+                            min_value=minimum_value,
+                            max_value=maximum_value,
+                            value=median_value,
+                            key=f"feature_{feature}"
+                        )
+
+                    sample.append(input_value)
+
+        st.markdown("---")
+
+        if st.button(
+            "Predict Critical Temperature",
+            type="primary",
+            use_container_width=True
+        ):
+
+            input_array = np.array(sample, dtype=float)
+
+            prediction = predict_temperature(
+                input_array,
+                forest
+            )
+
+            st.markdown(
+                f"""
+                <div class="prediction-box">
+                    <h3>Predicted Critical Temperature</h3>
+                    <h1>{prediction:.2f} K</h1>
+                    <p>Estimated using the trained Random Forest Regression model.</p>
+                </div>
+                """,
+                unsafe_allow_html=True
+            )
+
+            st.metric(
+                "Predicted Temperature",
+                f"{prediction:.2f} Kelvin"
+            )
+
+            st.caption(
+                "This is a Machine Learning estimate, "
+                "not an experimentally measured temperature."
+            )
+
+    except FileNotFoundError:
+
+        st.error(
+            "Model files are missing. Make sure these files "
+            "are in the same folder as app.py:"
+        )
+
+        st.code(
+            "forest_inference.npz\n"
+            "feature_names.npy"
+        )
+
+    except Exception as error:
+
+        st.error(f"Prediction error: {error}")
 
 
-# ---------------- FOOTER ----------------
+# --------------------------------------------------
+# FOOTER
+# --------------------------------------------------
 
-st.divider()
-
-st.caption(
-    "Superconductor Critical Temperature Prediction | "
-    "Machine Learning Project"
-)
+st.markdown("""
+<div class="footer">
+    <p>
+        Superconductor Critical Temperature Prediction
+        | Machine Learning Project
+    </p>
+    <p>Linear Regression • Random Forest Regression • Streamlit</p>
+</div>
+""", unsafe_allow_html=True)
