@@ -3,12 +3,15 @@ import pandas as pd
 import numpy as np
 import plotly.express as px
 import mysql.connector
-import os
 import re
 
-# ==================================================
-# PAGE CONFIGURATION
-# ==================================================
+from pathlib import Path
+from textwrap import dedent
+
+
+# =========================================================
+# 1. PAGE CONFIGURATION
+# =========================================================
 
 st.set_page_config(
     page_title="Superconductor ML Dashboard",
@@ -17,90 +20,150 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
-# ==================================================
-# CUSTOM CSS
-# ==================================================
 
-st.markdown("""
+# =========================================================
+# 2. PROJECT PATHS
+# =========================================================
+
+BASE_DIR = Path(__file__).resolve().parent
+
+DATA_DIR = BASE_DIR / "data"
+MODEL_DIR = BASE_DIR / "models"
+GRAPH_DIR = BASE_DIR / "graphs"
+
+MODEL_RESULTS_FILE = BASE_DIR / "model_results.csv"
+
+
+def find_file(filename, *folders):
+
+    for folder in folders:
+
+        path = folder / filename
+
+        if path.exists():
+            return path
+
+    return None
+
+
+FOREST_FILE = find_file(
+    "forest_inference.npz",
+    MODEL_DIR,
+    BASE_DIR
+)
+
+FEATURE_NAMES_FILE = find_file(
+    "feature_names.npy",
+    MODEL_DIR,
+    BASE_DIR
+)
+
+
+# =========================================================
+# 3. HTML RENDERING HELPER
+# =========================================================
+
+def render_html(content):
+
+    st.markdown(
+        dedent(content).strip(),
+        unsafe_allow_html=True
+    )
+
+
+# =========================================================
+# 4. CUSTOM CSS
+# =========================================================
+
+render_html("""
 <style>
-    .stApp {
-        background-color: #f4f7fb;
-    }
 
-    .main-header {
-        background: linear-gradient(120deg, #102a43, #176b87);
-        padding: 30px;
-        border-radius: 15px;
-        color: white;
-        margin-bottom: 25px;
-    }
+.stApp {
+    background-color: #f4f7fb;
+}
 
-    .main-header h1 {
-        color: white;
-        font-size: 32px;
-        margin-bottom: 8px;
-    }
+.main-header {
+    background: linear-gradient(120deg, #102a43, #176b87);
+    padding: 30px;
+    border-radius: 15px;
+    color: white;
+    margin-bottom: 25px;
+}
 
-    .main-header p {
-        color: #d9eaf2;
-        font-size: 16px;
-    }
+.main-header h1 {
+    color: white;
+    font-size: 32px;
+    margin-bottom: 8px;
+}
 
-    .section-title {
-        color: #102a43;
-        font-size: 25px;
-        font-weight: 700;
-        margin-top: 15px;
-        margin-bottom: 15px;
-    }
+.main-header p {
+    color: #d9eaf2;
+    font-size: 16px;
+}
 
-    div[data-testid="stMetric"] {
-        background-color: white;
-        border: 1px solid #e1e8ef;
-        padding: 18px;
-        border-radius: 12px;
-        box-shadow: 0 2px 8px rgba(0,0,0,0.04);
-    }
+.section-title {
+    color: #102a43;
+    font-size: 25px;
+    font-weight: 700;
+    margin-top: 15px;
+    margin-bottom: 15px;
+}
 
-    .info-card {
-        background-color: white;
-        padding: 20px;
-        border-radius: 12px;
-        border: 1px solid #e1e8ef;
-        margin-bottom: 15px;
-    }
+div[data-testid="stMetric"] {
+    background-color: white;
+    border: 1px solid #e1e8ef;
+    padding: 18px;
+    border-radius: 12px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.04);
+}
 
-    .footer {
-        text-align: center;
-        color: #64748b;
-        padding: 20px;
-        margin-top: 35px;
-        border-top: 1px solid #dce4ec;
-    }
+.info-card {
+    background-color: white;
+    padding: 20px;
+    border-radius: 12px;
+    border: 1px solid #e1e8ef;
+    margin-bottom: 15px;
+}
 
-    .prediction-box {
-        background: #e8f5f5;
-        border-left: 5px solid #168b8b;
-        padding: 20px;
-        border-radius: 10px;
-        margin-top: 20px;
-    }
+.footer {
+    text-align: center;
+    color: #64748b;
+    padding: 20px;
+    margin-top: 35px;
+    border-top: 1px solid #dce4ec;
+}
+
+.prediction-box {
+    background: #e8f5f5;
+    border-left: 5px solid #168b8b;
+    padding: 20px;
+    border-radius: 10px;
+    margin-top: 20px;
+}
+
 </style>
-""", unsafe_allow_html=True)
+""")
 
 
-# ==================================================
-# MYSQL DATABASE CONNECTION
-# ==================================================
+# =========================================================
+# 5. MYSQL DATABASE CONNECTION
+# =========================================================
 
-def load_data_from_mysql(host, user, password, database, table):
+def load_data_from_mysql(
+    host,
+    user,
+    password,
+    database,
+    table
+):
 
     connection = None
     cursor = None
 
     try:
-        # Validate table name
+
         if not re.fullmatch(r"[A-Za-z0-9_]+", table):
+
             raise ValueError("Invalid MySQL table name.")
 
         connection = mysql.connector.connect(
@@ -112,17 +175,20 @@ def load_data_from_mysql(host, user, password, database, table):
 
         cursor = connection.cursor()
 
-        cursor.execute(f"SELECT * FROM `{table}`")
+        cursor.execute(
+            f"SELECT * FROM `{table}`"
+        )
 
         rows = cursor.fetchall()
 
-        column_names = [
-            column[0] for column in cursor.description
+        columns = [
+            column[0]
+            for column in cursor.description
         ]
 
         dataset = pd.DataFrame(
             rows,
-            columns=column_names
+            columns=columns
         )
 
         return dataset
@@ -136,147 +202,261 @@ def load_data_from_mysql(host, user, password, database, table):
             connection.close()
 
 
-# ==================================================
-# MYSQL SIDEBAR SETTINGS
-# ==================================================
+# =========================================================
+# 6. SESSION STATE
+# =========================================================
 
-st.sidebar.markdown("## ⚛️ Superconductor ML")
+if "logged_in" not in st.session_state:
+    st.session_state.logged_in = False
 
-st.sidebar.markdown("---")
+if "mysql_dataset" not in st.session_state:
+    st.session_state.mysql_dataset = None
 
-st.sidebar.markdown("### 🗄️ MySQL Database")
 
-mysql_host = st.sidebar.text_input(
-    "MySQL Host",
-    value="localhost"
-)
+# =========================================================
+# 7. MYSQL LOGIN PAGE
+# =========================================================
 
-mysql_user = st.sidebar.text_input(
-    "MySQL Username",
-    value="root"
-)
+if not st.session_state.logged_in:
 
-mysql_password = st.sidebar.text_input(
-    "MySQL Password",
-    type="password"
-)
+    render_html("""
+    <div class="main-header">
+        <h1>⚛️ Superconductor ML Dashboard</h1>
+        <p>Machine Learning Based Critical Temperature Prediction</p>
+    </div>
+    """)
 
-mysql_database = st.sidebar.text_input(
-    "Database Name",
-    value="superconductor_db"
-)
+    st.markdown(
+        '<div class="section-title">Database Login</div>',
+        unsafe_allow_html=True
+    )
 
-mysql_table = st.sidebar.text_input(
-    "Table Name",
-    value="superconductor_data"
-)
+    st.write(
+        "Connect to your MySQL database to access "
+        "the Superconductor Machine Learning Dashboard."
+    )
 
-if st.sidebar.button(
-    "Connect to MySQL and Load Data",
-    type="primary",
-    use_container_width=True
-):
+    st.markdown("### 🗄️ MySQL Database Credentials")
 
-    try:
+    with st.form("mysql_login_form"):
 
-        with st.spinner("Connecting to MySQL..."):
+        mysql_host = st.text_input(
+            "MySQL Host",
+            value="localhost"
+        )
 
-            database_df = load_data_from_mysql(
-                mysql_host,
-                mysql_user,
-                mysql_password,
-                mysql_database,
-                mysql_table
-            )
+        mysql_user = st.text_input(
+            "MySQL Username",
+            value="root"
+        )
 
-        if database_df.empty:
+        mysql_password = st.text_input(
+            "MySQL Password",
+            type="password"
+        )
 
-            st.session_state.pop("mysql_dataset", None)
+        mysql_database = st.text_input(
+            "Database Name",
+            value="superconductor_db"
+        )
 
-            st.sidebar.error("MySQL table is empty.")
+        mysql_table = st.text_input(
+            "Table Name",
+            value="superconductor_data"
+        )
 
-        elif "critical_temp" not in database_df.columns:
+        login_button = st.form_submit_button(
+            "Login and Connect to MySQL",
+            type="primary",
+            use_container_width=True
+        )
 
-            st.session_state.pop("mysql_dataset", None)
+    if login_button:
 
-            st.sidebar.error(
-                "The critical_temp column was not found."
-            )
+        if not mysql_password:
+
+            st.error("Please enter your MySQL password.")
 
         else:
 
-            st.session_state["mysql_dataset"] = database_df
+            try:
 
-            st.sidebar.success(
-                f"Successfully loaded {len(database_df):,} records!"
-            )
+                with st.spinner("Connecting to MySQL..."):
 
-    except mysql.connector.Error as error:
+                    database_df = load_data_from_mysql(
+                        mysql_host,
+                        mysql_user,
+                        mysql_password,
+                        mysql_database,
+                        mysql_table
+                    )
 
-        st.sidebar.error(f"MySQL Error: {error}")
+                if database_df.empty:
 
-    except Exception as error:
+                    st.error("The MySQL table is empty.")
 
-        st.sidebar.error(f"Error: {error}")
+                elif "critical_temp" not in database_df.columns:
 
+                    st.error(
+                        "The critical_temp column was not found."
+                    )
 
-# Stop until MySQL connection is established
+                else:
 
-if "mysql_dataset" not in st.session_state:
+                    for column in database_df.columns:
 
-    st.warning(
-        "Please connect to your MySQL database using the sidebar."
-    )
+                        database_df[column] = pd.to_numeric(
+                            database_df[column],
+                            errors="coerce"
+                        )
 
-    st.info(
-        "Database: superconductor_db | "
-        "Table: superconductor_data"
-    )
+                    st.session_state.mysql_dataset = database_df
+
+                    st.session_state.logged_in = True
+
+                    st.rerun()
+
+            except mysql.connector.Error as error:
+
+                st.error(
+                    f"MySQL Connection Error: {error}"
+                )
+
+            except Exception as error:
+
+                st.error(
+                    f"Error: {error}"
+                )
 
     st.stop()
 
 
-# Dataset retrieved from MySQL
+# =========================================================
+# 8. LOAD CONNECTED DATABASE
+# =========================================================
 
-df = st.session_state["mysql_dataset"]
+df = st.session_state.mysql_dataset
+
+if df is None:
+
+    st.session_state.logged_in = False
+
+    st.rerun()
 
 
-# ==================================================
-# LOAD EXPORTED RANDOM FOREST MODEL
-# ==================================================
+# =========================================================
+# 9. SIDEBAR NAVIGATION
+# =========================================================
+
+st.sidebar.markdown("## ⚛️ Superconductor ML")
+
+st.sidebar.success("MySQL Connected")
+
+st.sidebar.caption(
+    f"Records loaded: {len(df):,}"
+)
+
+st.sidebar.markdown("---")
+
+page = st.sidebar.radio(
+    "Navigation",
+    [
+        "Project Overview",
+        "Dataset Overview",
+        "Data Visualization",
+        "Model Comparison",
+        "Feature Importance",
+        "Prediction"
+    ]
+)
+
+st.sidebar.markdown("---")
+
+if st.sidebar.button(
+    "Logout",
+    use_container_width=True
+):
+
+    st.session_state.logged_in = False
+
+    st.session_state.mysql_dataset = None
+
+    st.rerun()
+
+st.sidebar.info(
+    "Machine Learning project for predicting "
+    "the critical temperature of superconducting materials."
+)
+
+
+# =========================================================
+# 10. COMMON HEADER
+# =========================================================
+
+render_html("""
+<div class="main-header">
+    <h1>⚛️ Superconductor Critical Temperature Prediction</h1>
+    <p>
+        Machine Learning Dashboard |
+        MySQL Database Integration |
+        Regression Analysis
+    </p>
+</div>
+""")
+
+
+# =========================================================
+# 11. LOAD RANDOM FOREST MODEL
+# =========================================================
 
 @st.cache_resource
 def load_exported_model():
 
-    forest = np.load("forest_inference.npz")
+    if FOREST_FILE is None:
+
+        raise FileNotFoundError(
+            "forest_inference.npz was not found."
+        )
+
+    if FEATURE_NAMES_FILE is None:
+
+        raise FileNotFoundError(
+            "feature_names.npy was not found."
+        )
+
+    forest = np.load(FOREST_FILE)
 
     feature_names = np.load(
-        "feature_names.npy",
+        FEATURE_NAMES_FILE,
         allow_pickle=True
     )
 
     return forest, feature_names
 
 
-# ==================================================
-# RANDOM FOREST PREDICTION FUNCTION
-# ==================================================
+# =========================================================
+# 12. RANDOM FOREST PREDICTION FUNCTION
+# =========================================================
 
 def predict_temperature(sample, forest):
 
     predictions = []
 
-    number_of_trees = len([
-        key for key in forest.files
-        if key.startswith("left_")
-    ])
+    number_of_trees = sum(
+        key.startswith("left_")
+        for key in forest.files
+    )
 
     for i in range(number_of_trees):
 
         left = forest[f"left_{i}"]
+
         right = forest[f"right_{i}"]
+
         feature = forest[f"feature_{i}"]
+
         threshold = forest[f"threshold_{i}"]
+
         value = forest[f"value_{i}"]
 
         node = 0
@@ -298,47 +478,9 @@ def predict_temperature(sample, forest):
     return float(np.mean(predictions))
 
 
-# ==================================================
-# SIDEBAR NAVIGATION
-# ==================================================
-
-st.sidebar.markdown("---")
-
-page = st.sidebar.radio(
-    "Navigation",
-    [
-        "Project Overview",
-        "Dataset Overview",
-        "Data Visualization",
-        "Model Comparison",
-        "Feature Importance",
-        "Prediction"
-    ]
-)
-
-st.sidebar.markdown("---")
-
-st.sidebar.info(
-    "Machine Learning project for predicting "
-    "the critical temperature of superconducting materials."
-)
-
-
-# ==================================================
-# COMMON HEADER
-# ==================================================
-
-st.markdown("""
-<div class="main-header">
-    <h1>⚛️ Superconductor Critical Temperature Prediction</h1>
-    <p>Machine Learning Dashboard | MySQL Database Integration | Regression Analysis</p>
-</div>
-""", unsafe_allow_html=True)
-
-
-# ==================================================
+# =========================================================
 # PAGE 1: PROJECT OVERVIEW
-# ==================================================
+# =========================================================
 
 if page == "Project Overview":
 
@@ -347,14 +489,16 @@ if page == "Project Overview":
         unsafe_allow_html=True
     )
 
-    st.markdown("""
+    render_html("""
     <div class="info-card">
         <h3>About the Project</h3>
+        <p>
         This project uses Machine Learning techniques to predict
         the critical temperature of superconducting materials
         using their numerical material properties.
+        </p>
     </div>
-    """, unsafe_allow_html=True)
+    """)
 
     st.markdown("### What is Superconductivity?")
 
@@ -392,28 +536,32 @@ if page == "Project Overview":
 
     with col1:
 
-        st.markdown("""
+        render_html("""
         <div class="info-card">
             <h4>Linear Regression</h4>
+            <p>
             A regression algorithm that models the relationship
             between input features and the target variable.
+            </p>
         </div>
-        """, unsafe_allow_html=True)
+        """)
 
     with col2:
 
-        st.markdown("""
+        render_html("""
         <div class="info-card">
             <h4>Random Forest Regression</h4>
+            <p>
             An ensemble learning algorithm that combines
             predictions from multiple decision trees.
+            </p>
         </div>
-        """, unsafe_allow_html=True)
+        """)
 
 
-# ==================================================
+# =========================================================
 # PAGE 2: DATASET OVERVIEW
-# ==================================================
+# =========================================================
 
 elif page == "Dataset Overview":
 
@@ -426,9 +574,13 @@ elif page == "Dataset Overview":
 
     total_columns = len(df.columns)
 
-    missing_values = int(df.isnull().sum().sum())
+    missing_values = int(
+        df.isnull().sum().sum()
+    )
 
-    duplicates = int(df.duplicated().sum())
+    duplicates = int(
+        df.duplicated().sum()
+    )
 
     col1, col2, col3, col4 = st.columns(4)
 
@@ -464,9 +616,15 @@ elif page == "Dataset Overview":
 
     with col2:
 
-        st.write("**Dataset shape:**", df.shape)
+        st.write(
+            "**Dataset shape:**",
+            df.shape
+        )
 
-        st.write("**Missing values:**", missing_values)
+        st.write(
+            "**Missing values:**",
+            missing_values
+        )
 
     st.markdown("### Statistical Summary")
 
@@ -476,9 +634,9 @@ elif page == "Dataset Overview":
     )
 
 
-# ==================================================
+# =========================================================
 # PAGE 3: DATA VISUALIZATION
-# ==================================================
+# =========================================================
 
 elif page == "Data Visualization":
 
@@ -492,6 +650,8 @@ elif page == "Data Visualization":
         "between superconducting material properties."
     )
 
+    # Critical temperature histogram
+
     st.markdown("### Critical Temperature Distribution")
 
     fig = px.histogram(
@@ -504,16 +664,14 @@ elif page == "Data Visualization":
         }
     )
 
-    fig.update_layout(
-        template="plotly_white",
-        xaxis_title="Critical Temperature (K)",
-        yaxis_title="Number of Materials"
-    )
+    fig.update_layout(template="plotly_white")
 
     st.plotly_chart(
         fig,
         use_container_width=True
     )
+
+    # Boxplot
 
     st.markdown("### Critical Temperature Boxplot")
 
@@ -526,14 +684,14 @@ elif page == "Data Visualization":
         }
     )
 
-    fig.update_layout(
-        template="plotly_white"
-    )
+    fig.update_layout(template="plotly_white")
 
     st.plotly_chart(
         fig,
         use_container_width=True
     )
+
+    # Scatter plot
 
     st.markdown("### Feature Relationship")
 
@@ -547,31 +705,35 @@ elif page == "Data Visualization":
         "mean_Valence"
     ]
 
-    selected_feature = st.selectbox(
-        "Select a feature",
-        available_features
-    )
+    available_features = [
+        feature
+        for feature in available_features
+        if feature in df.columns
+    ]
 
-    fig = px.scatter(
-        df,
-        x=selected_feature,
-        y="critical_temp",
-        title=f"{selected_feature} vs Critical Temperature",
-        labels={
-            selected_feature: selected_feature,
-            "critical_temp": "Critical Temperature (K)"
-        },
-        opacity=0.5
-    )
+    if available_features:
 
-    fig.update_layout(
-        template="plotly_white"
-    )
+        selected_feature = st.selectbox(
+            "Select a feature",
+            available_features
+        )
 
-    st.plotly_chart(
-        fig,
-        use_container_width=True
-    )
+        fig = px.scatter(
+            df,
+            x=selected_feature,
+            y="critical_temp",
+            title=f"{selected_feature} vs Critical Temperature",
+            opacity=0.5
+        )
+
+        fig.update_layout(template="plotly_white")
+
+        st.plotly_chart(
+            fig,
+            use_container_width=True
+        )
+
+    # Correlation heatmap
 
     st.markdown("### Correlation Heatmap")
 
@@ -579,7 +741,9 @@ elif page == "Data Visualization":
         available_features + ["critical_temp"]
     )
 
-    correlation = df[correlation_features].corr()
+    correlation = df[
+        correlation_features
+    ].corr()
 
     fig = px.imshow(
         correlation,
@@ -588,19 +752,52 @@ elif page == "Data Visualization":
         title="Correlation Between Selected Features"
     )
 
-    fig.update_layout(
-        template="plotly_white"
-    )
+    fig.update_layout(template="plotly_white")
 
     st.plotly_chart(
         fig,
         use_container_width=True
     )
 
+    # Saved graphs
 
-# ==================================================
+    st.markdown("### Additional Visualizations")
+
+    saved_graphs = [
+        (
+            "atomic_mass_vs_temperature.png",
+            "Atomic Mass vs Critical Temperature"
+        ),
+        (
+            "critical_temperature_distribution.png",
+            "Critical Temperature Distribution"
+        ),
+        (
+            "critical_temperature_boxplot.png",
+            "Critical Temperature Boxplot"
+        ),
+        (
+            "correlation_heatmap.png",
+            "Correlation Heatmap"
+        )
+    ]
+
+    for filename, caption in saved_graphs:
+
+        graph_path = GRAPH_DIR / filename
+
+        if graph_path.exists():
+
+            st.image(
+                str(graph_path),
+                caption=caption,
+                use_container_width=True
+            )
+
+
+# =========================================================
 # PAGE 4: MODEL COMPARISON
-# ==================================================
+# =========================================================
 
 elif page == "Model Comparison":
 
@@ -609,14 +806,14 @@ elif page == "Model Comparison":
         unsafe_allow_html=True
     )
 
-    st.write(
-        "Performance comparison between Linear Regression "
-        "and Random Forest Regression."
-    )
+    st.write("""
+    Compare Linear Regression and Random Forest Regression
+    using evaluation metrics and graphical visualizations.
+    """)
 
-    if os.path.exists("model_results.csv"):
+    if MODEL_RESULTS_FILE.exists():
 
-        results = pd.read_csv("model_results.csv")
+        results = pd.read_csv(MODEL_RESULTS_FILE)
 
         st.markdown("### Model Performance Metrics")
 
@@ -625,95 +822,173 @@ elif page == "Model Comparison":
             use_container_width=True
         )
 
-        # R2 score chart
-
-        r2_column = None
-
-        if "R2" in results.columns:
-
-            r2_column = "R2"
-
-        elif "R2 Score" in results.columns:
-
-            r2_column = "R2 Score"
-
-        if "Model" in results.columns and r2_column:
-
-            st.markdown("### R² Score Comparison")
-
-            fig = px.bar(
-                results,
-                x="Model",
-                y=r2_column,
-                title="R² Score Comparison",
-                text_auto=".4f"
-            )
-
-            fig.update_layout(
-                template="plotly_white"
-            )
-
-            st.plotly_chart(
-                fig,
-                use_container_width=True
-            )
-
-        # MAE chart
-
-        if (
-            "Model" in results.columns
-            and "MAE" in results.columns
-        ):
-
-            st.markdown("### MAE Comparison")
-
-            fig = px.bar(
-                results,
-                x="Model",
-                y="MAE",
-                title="Mean Absolute Error Comparison",
-                text_auto=".2f"
-            )
-
-            fig.update_layout(
-                template="plotly_white"
-            )
-
-            st.plotly_chart(
-                fig,
-                use_container_width=True
-            )
-
-        st.success(
-            "Random Forest Regression achieved better "
-            "performance on the evaluated test dataset."
+        model_column = next(
+            (
+                column
+                for column in results.columns
+                if column.lower() in [
+                    "model",
+                    "algorithm",
+                    "model_name"
+                ]
+            ),
+            None
         )
+
+        metric_columns = {}
+
+        for column in results.columns:
+
+            normalized = (
+                column.lower()
+                .replace(" ", "")
+                .replace("_", "")
+            )
+
+            if normalized == "mae":
+                metric_columns["MAE"] = column
+
+            elif normalized == "mse":
+                metric_columns["MSE"] = column
+
+            elif normalized == "rmse":
+                metric_columns["RMSE"] = column
+
+            elif normalized in ["r2", "r2score"]:
+                metric_columns["R² Score"] = column
+
+        if model_column:
+
+            st.markdown("### Evaluation Metric Comparison")
+
+            chart_metrics = [
+                ("MAE", "Lower is better"),
+                ("MSE", "Lower is better"),
+                ("RMSE", "Lower is better"),
+                ("R² Score", "Higher is better")
+            ]
+
+            for start in range(0, len(chart_metrics), 2):
+
+                chart_col1, chart_col2 = st.columns(2)
+
+                current_metrics = chart_metrics[start:start + 2]
+
+                for position, (metric, explanation) in enumerate(
+                    current_metrics
+                ):
+
+                    metric_column = metric_columns.get(metric)
+
+                    if metric_column is None:
+                        continue
+
+                    chart = px.bar(
+                        results,
+                        x=model_column,
+                        y=metric_column,
+                        color=model_column,
+                        text_auto=".4f",
+                        title=f"{metric} Comparison"
+                    )
+
+                    chart.update_layout(
+                        template="plotly_white",
+                        showlegend=False,
+                        yaxis_title=metric
+                    )
+
+                    target_column = (
+                        chart_col1
+                        if position == 0
+                        else chart_col2
+                    )
+
+                    target_column.plotly_chart(
+                        chart,
+                        use_container_width=True
+                    )
+
+                    target_column.caption(explanation)
+
+            # Best model
+
+            if "R² Score" in metric_columns:
+
+                r2_column = metric_columns["R² Score"]
+
+                valid_results = results.dropna(
+                    subset=[r2_column]
+                )
+
+                if not valid_results.empty:
+
+                    best_model = valid_results.loc[
+                        valid_results[r2_column].idxmax()
+                    ]
+
+                    st.success(
+                        f"Best model based on R² Score: "
+                        f"{best_model[model_column]}"
+                    )
+
+        else:
+
+            st.warning(
+                "A model name column was not found in model_results.csv."
+            )
 
     else:
 
         st.warning(
-            "model_results.csv was not found in the project folder."
+            "model_results.csv was not found."
         )
 
-    st.markdown("### Actual vs Predicted Values")
+    # Overall model comparison graph
 
-    if os.path.exists("actual_vs_predicted.png"):
+    st.markdown("### Overall Model Comparison Graph")
+
+    if (GRAPH_DIR / "model_comparison.png").exists():
 
         st.image(
-            "actual_vs_predicted.png",
+            str(GRAPH_DIR / "model_comparison.png"),
+            caption="Linear Regression vs Random Forest Regression",
             use_container_width=True
         )
 
     else:
 
-        st.info(
-            "Actual vs Predicted graph is not available."
+        st.warning(
+            "model_comparison.png was not found."
         )
 
+    # Actual vs predicted
 
-# ==================================================
+    st.markdown("### Actual vs Predicted Values")
+
+    if (GRAPH_DIR / "actual_vs_predicted.png").exists():
+
+        st.image(
+            str(GRAPH_DIR / "actual_vs_predicted.png"),
+            caption="Actual Values vs Random Forest Predicted Values",
+            use_container_width=True
+        )
+
+    else:
+
+        st.warning(
+            "actual_vs_predicted.png was not found."
+        )
+
+    st.info("""
+    A higher R² score and lower MAE, MSE and RMSE
+    indicate better model performance.
+    """)
+
+
+# =========================================================
 # PAGE 5: FEATURE IMPORTANCE
-# ==================================================
+# =========================================================
 
 elif page == "Feature Importance":
 
@@ -727,17 +1002,18 @@ elif page == "Feature Importance":
     contribute most to the Random Forest model's predictions.
     """)
 
-    if os.path.exists("feature_importance.png"):
+    if FEATURE_IMPORTANCE_GRAPH.exists():
 
         st.image(
-            "feature_importance.png",
+            str(FEATURE_IMPORTANCE_GRAPH),
+            caption="Top Important Features in Random Forest Regression",
             use_container_width=True
         )
 
     else:
 
         st.warning(
-            "Feature importance graph was not found."
+            "feature_importance.png was not found."
         )
 
     st.markdown("### Important Note")
@@ -750,9 +1026,9 @@ elif page == "Feature Importance":
     """)
 
 
-# ==================================================
+# =========================================================
 # PAGE 6: PREDICTION
-# ==================================================
+# =========================================================
 
 elif page == "Prediction":
 
@@ -772,16 +1048,24 @@ elif page == "Prediction":
 
         feature_names = list(feature_names)
 
+        if len(feature_names) != 81:
+
+            st.error(
+                "The model should contain 81 input features."
+            )
+
+            st.stop()
+
         st.success(
             "Random Forest prediction model loaded successfully."
         )
 
         st.markdown("### Enter Material Properties")
 
-        st.info(
-            "The input fields are initialized with the median "
-            "values from the dataset. You can change them."
-        )
+        st.info("""
+        The input fields are initialized with the median
+        values from the MySQL dataset. You can change them.
+        """)
 
         sample = []
 
@@ -797,7 +1081,9 @@ elif page == "Prediction":
                 start:start + group_size
             ]
 
-            group_number = (start // group_size) + 1
+            group_number = (
+                start // group_size
+            ) + 1
 
             with st.expander(
                 f"Material Properties - Group {group_number}",
@@ -809,6 +1095,15 @@ elif page == "Prediction":
                 for index, feature in enumerate(group):
 
                     column = columns[index % 2]
+
+                    if feature not in df.columns:
+
+                        st.error(
+                            f"Feature {feature} is missing "
+                            "from the MySQL dataset."
+                        )
+
+                        st.stop()
 
                     median_value = float(
                         df[feature].median()
@@ -822,6 +1117,25 @@ elif page == "Prediction":
                         df[feature].max()
                     )
 
+                    if not np.isfinite(median_value):
+
+                        median_value = 0.0
+
+                    if not np.isfinite(minimum_value):
+
+                        minimum_value = median_value
+
+                    if not np.isfinite(maximum_value):
+
+                        maximum_value = median_value
+
+                    if minimum_value > maximum_value:
+
+                        minimum_value, maximum_value = (
+                            maximum_value,
+                            minimum_value
+                        )
+
                     if minimum_value == maximum_value:
 
                         input_value = column.number_input(
@@ -831,6 +1145,11 @@ elif page == "Prediction":
                         )
 
                     else:
+
+                        median_value = min(
+                            max(median_value, minimum_value),
+                            maximum_value
+                        )
 
                         input_value = column.number_input(
                             feature,
@@ -860,41 +1179,39 @@ elif page == "Prediction":
                 forest
             )
 
-            st.markdown(
-                f"""
-                <div class="prediction-box">
-                    <h3>Predicted Critical Temperature</h3>
-                    <h1>{prediction:.2f} K</h1>
-                    <p>
-                        Estimated using the trained
-                        Random Forest Regression model.
-                    </p>
-                </div>
-                """,
-                unsafe_allow_html=True
-            )
+            render_html(f"""
+            <div class="prediction-box">
+                <h3>Predicted Critical Temperature</h3>
+                <h1>{prediction:.2f} K</h1>
+                <p>
+                Estimated using the trained
+                Random Forest Regression model.
+                </p>
+            </div>
+            """)
 
             st.metric(
                 "Predicted Temperature",
                 f"{prediction:.2f} Kelvin"
             )
 
-            st.caption(
-                "This is a Machine Learning estimate, "
-                "not an experimentally measured temperature."
-            )
+            st.caption("""
+            This is a Machine Learning estimate,
+            not an experimentally measured temperature.
+            """)
 
-    except FileNotFoundError:
+    except FileNotFoundError as error:
 
         st.error(
-            "Model files are missing. Make sure these files "
-            "are in the same folder as app.py:"
+            f"Model file error: {error}"
         )
 
-        st.code(
-            "forest_inference.npz\n"
-            "feature_names.npy"
-        )
+        st.info("""
+        Check that these files are available:
+
+        - models/feature_names.npy
+        - forest_inference.npz or models/forest_inference.npz
+        """)
 
     except Exception as error:
 
@@ -903,18 +1220,19 @@ elif page == "Prediction":
         )
 
 
-# ==================================================
-# FOOTER
-# ==================================================
+# =========================================================
+# 13. FOOTER
+# =========================================================
 
-st.markdown("""
+render_html("""
 <div class="footer">
     <p>
         Superconductor Critical Temperature Prediction
         | Machine Learning Project
     </p>
     <p>
-        Linear Regression • Random Forest Regression • Streamlit
+        Linear Regression • Random Forest Regression •
+        MySQL • Streamlit
     </p>
 </div>
-""", unsafe_allow_html=True)
+""")
