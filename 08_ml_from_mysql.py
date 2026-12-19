@@ -1,58 +1,64 @@
 import mysql.connector
 import pandas as pd
 import numpy as np
+import getpass
 
-from sklearn.model_selection import train_test_split
-from sklearn.ensemble import RandomForestRegressor
-from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+def fetch_data_from_mysql():
+    connection = None
+    cursor = None
 
-# Step 1: Connect to MySQL
-connection = mysql.connector.connect(
-    host="localhost",
-    user="root",
-    password="Vasu1489:)",
-    database="superconductor_db"
-)
+    try:
+        mysql_password = getpass.getpass("Enter your MySQL password: ")
 
-print("Connected to MySQL successfully!")
+        connection = mysql.connector.connect(
+            host="localhost",
+            user="root",
+            password=mysql_password,
+            database="superconductor_db"
+        )
 
-# Step 2: Retrieve dataset from MySQL
-query = "SELECT * FROM superconductor_data"
-df = pd.read_sql(query, connection)
+        print("Connected to MySQL successfully!")
 
-connection.close()
+        cursor = connection.cursor()
+        cursor.execute("SELECT * FROM superconductor_data")
 
-print("Dataset retrieved from MySQL!")
-print("Dataset shape:", df.shape)
+        columns = [column[0] for column in cursor.description]
+        records = cursor.fetchall()
 
-# Step 3: Preprocess data
-df = df.drop_duplicates()
+        df = pd.DataFrame(records, columns=columns)
 
-X = df.drop("critical_temp", axis=1)
-y = df["critical_temp"]
+        print("Dataset retrieved from MySQL!")
+        print("Dataset shape:", df.shape)
 
-# Step 4: Split dataset
-X_train, X_test, y_train, y_test = train_test_split(
-    X, y, test_size=0.20, random_state=42
-)
+        return df
 
-# Step 5: Train Random Forest
-model = RandomForestRegressor(
-    n_estimators=200,
-    random_state=42,
-    n_jobs=-1
-)
+    except mysql.connector.Error as error:
+        print("MySQL Error:", error)
+        return None
 
-print("Training Random Forest model...")
-model.fit(X_train, y_train)
+    finally:
+        if cursor is not None:
+            cursor.close()
 
-# Step 6: Evaluate model
-y_pred = model.predict(X_test)
+        if connection is not None and connection.is_connected():
+            connection.close()
+            print("MySQL connection closed!")
 
-print("\nMODEL EVALUATION")
-print("----------------")
-print("MAE:", mean_absolute_error(y_test, y_pred))
-print("RMSE:", np.sqrt(mean_squared_error(y_test, y_pred)))
-print("R2 Score:", r2_score(y_test, y_pred))
 
-print("\nMachine Learning using MySQL data completed!")
+# Retrieve dataset from MySQL
+df = fetch_data_from_mysql()
+
+if df is not None:
+
+    # Data preprocessing
+    df = df.drop_duplicates()
+
+    X = df.drop("critical_temp", axis=1)
+    y = df["critical_temp"]
+
+    print("\nData preprocessing completed!")
+    print("Features:", X.shape[1])
+    print("Records:", X.shape[0])
+
+    print("\nMachine Learning dataset is ready!")
+    print("Use Google Colab for model training because of the Windows sklearn DLL restriction.")

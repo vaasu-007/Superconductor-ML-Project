@@ -1,27 +1,35 @@
 import mysql.connector
+import getpass
 
-# Connect Python to MySQL
-connection = mysql.connector.connect(
-    host="localhost",
-    user="root",
-    password="Vasu1489:)",
-    database="superconductor_db"
-)
+connection = None
+cursor = None
 
-if connection.is_connected():
-    print("Successfully connected to MySQL!")
+try:
+    mysql_password = getpass.getpass("Enter your MySQL password: ")
 
-# Execute SQL query
-cursor = connection.cursor()
+    connection = mysql.connector.connect(
+        host="localhost",
+        user="root",
+        password=mysql_password,
+        database="superconductor_db"
+    )
 
-cursor.execute("SELECT COUNT(*) FROM superconductor_data")
+    if connection.is_connected():
+        print("Successfully connected to MySQL!")
 
-result = cursor.fetchone()
+    cursor = connection.cursor()
+    cursor.execute("SELECT COUNT(*) FROM superconductor_data")
 
-print("Total records in MySQL:", result[0])
+    result = cursor.fetchone()
+    print("Total records in MySQL:", result[0])
 
-# Close connection
-cursor.close()
-connection.close()
+except mysql.connector.Error as error:
+    print("MySQL Error:", error)
 
-print("MySQL connection closed.")
+finally:
+    if cursor is not None:
+        cursor.close()
+
+    if connection is not None and connection.is_connected():
+        connection.close()
+        print("MySQL connection closed.")
