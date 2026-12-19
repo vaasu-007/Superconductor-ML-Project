@@ -2,11 +2,13 @@ import streamlit as st
 import pandas as pd
 import numpy as np
 import plotly.express as px
+import mysql.connector
 import os
+import re
 
-# --------------------------------------------------
+# ==================================================
 # PAGE CONFIGURATION
-# --------------------------------------------------
+# ==================================================
 
 st.set_page_config(
     page_title="Superconductor ML Dashboard",
@@ -15,9 +17,9 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
-# --------------------------------------------------
+# ==================================================
 # CUSTOM CSS
-# --------------------------------------------------
+# ==================================================
 
 st.markdown("""
 <style>
@@ -87,38 +89,186 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 
-# --------------------------------------------------
-# LOAD DATASET
-# --------------------------------------------------
+# ==================================================
+# MYSQL DATABASE CONNECTION
+# ==================================================
 
-@st.cache_data
-def load_data():
-    return pd.read_csv("train.csv")
+def load_data_from_mysql(host, user, password, database, table):
+
+    connection = None
+    cursor = None
+
+    try:
+        # Validate table name
+        if not re.fullmatch(r"[A-Za-z0-9_]+", table):
+            raise ValueError("Invalid MySQL table name.")
+
+        connection = mysql.connector.connect(
+            host=host,
+            user=user,
+            password=password,
+            database=database
+        )
+
+        cursor = connection.cursor()
+
+        cursor.execute(f"SELECT * FROM `{table}`")
+
+        rows = cursor.fetchall()
+
+        column_names = [
+            column[0] for column in cursor.description
+        ]
+
+        dataset = pd.DataFrame(
+            rows,
+            columns=column_names
+        )
+
+        return dataset
+
+    finally:
+
+        if cursor is not None:
+            cursor.close()
+
+        if connection is not None and connection.is_connected():
+            connection.close()
 
 
-# --------------------------------------------------
+# ==================================================
+# MYSQL SIDEBAR SETTINGS
+# ==================================================
+
+st.sidebar.markdown("## ⚛️ Superconductor ML")
+
+st.sidebar.markdown("---")
+
+st.sidebar.markdown("### 🗄️ MySQL Database")
+
+mysql_host = st.sidebar.text_input(
+    "MySQL Host",
+    value="localhost"
+)
+
+mysql_user = st.sidebar.text_input(
+    "MySQL Username",
+    value="root"
+)
+
+mysql_password = st.sidebar.text_input(
+    "MySQL Password",
+    type="password"
+)
+
+mysql_database = st.sidebar.text_input(
+    "Database Name",
+    value="superconductor_db"
+)
+
+mysql_table = st.sidebar.text_input(
+    "Table Name",
+    value="superconductor_data"
+)
+
+if st.sidebar.button(
+    "Connect to MySQL and Load Data",
+    type="primary",
+    use_container_width=True
+):
+
+    try:
+
+        with st.spinner("Connecting to MySQL..."):
+
+            database_df = load_data_from_mysql(
+                mysql_host,
+                mysql_user,
+                mysql_password,
+                mysql_database,
+                mysql_table
+            )
+
+        if database_df.empty:
+
+            st.session_state.pop("mysql_dataset", None)
+
+            st.sidebar.error("MySQL table is empty.")
+
+        elif "critical_temp" not in database_df.columns:
+
+            st.session_state.pop("mysql_dataset", None)
+
+            st.sidebar.error(
+                "The critical_temp column was not found."
+            )
+
+        else:
+
+            st.session_state["mysql_dataset"] = database_df
+
+            st.sidebar.success(
+                f"Successfully loaded {len(database_df):,} records!"
+            )
+
+    except mysql.connector.Error as error:
+
+        st.sidebar.error(f"MySQL Error: {error}")
+
+    except Exception as error:
+
+        st.sidebar.error(f"Error: {error}")
+
+
+# Stop until MySQL connection is established
+
+if "mysql_dataset" not in st.session_state:
+
+    st.warning(
+        "Please connect to your MySQL database using the sidebar."
+    )
+
+    st.info(
+        "Database: superconductor_db | "
+        "Table: superconductor_data"
+    )
+
+    st.stop()
+
+
+# Dataset retrieved from MySQL
+
+df = st.session_state["mysql_dataset"]
+
+
+# ==================================================
 # LOAD EXPORTED RANDOM FOREST MODEL
-# --------------------------------------------------
+# ==================================================
 
 @st.cache_resource
 def load_exported_model():
 
     forest = np.load("forest_inference.npz")
-    feature_names = np.load("feature_names.npy", allow_pickle=True)
+
+    feature_names = np.load(
+        "feature_names.npy",
+        allow_pickle=True
+    )
 
     return forest, feature_names
 
 
-# --------------------------------------------------
+# ==================================================
 # RANDOM FOREST PREDICTION FUNCTION
-# --------------------------------------------------
+# ==================================================
 
 def predict_temperature(sample, forest):
 
     predictions = []
 
     number_of_trees = len([
-        key for key in forest.files if key.startswith("left_")
+        key for key in forest.files
+        if key.startswith("left_")
     ])
 
     for i in range(number_of_trees):
@@ -136,8 +286,11 @@ def predict_temperature(sample, forest):
             feature_index = feature[node]
 
             if sample[feature_index] <= threshold[node]:
+
                 node = left[node]
+
             else:
+
                 node = right[node]
 
         predictions.append(value[node])
@@ -145,22 +298,10 @@ def predict_temperature(sample, forest):
     return float(np.mean(predictions))
 
 
-# --------------------------------------------------
-# LOAD PROJECT FILES
-# --------------------------------------------------
-
-try:
-    df = load_data()
-except Exception as error:
-    st.error(f"Unable to load train.csv: {error}")
-    st.stop()
-
-
-# --------------------------------------------------
+# ==================================================
 # SIDEBAR NAVIGATION
-# --------------------------------------------------
+# ==================================================
 
-st.sidebar.markdown("## ⚛️ Superconductor ML")
 st.sidebar.markdown("---")
 
 page = st.sidebar.radio(
@@ -176,20 +317,21 @@ page = st.sidebar.radio(
 )
 
 st.sidebar.markdown("---")
+
 st.sidebar.info(
     "Machine Learning project for predicting "
     "the critical temperature of superconducting materials."
 )
 
 
-# --------------------------------------------------
+# ==================================================
 # COMMON HEADER
-# --------------------------------------------------
+# ==================================================
 
 st.markdown("""
 <div class="main-header">
     <h1>⚛️ Superconductor Critical Temperature Prediction</h1>
-    <p>Machine Learning Dashboard | Regression Analysis</p>
+    <p>Machine Learning Dashboard | MySQL Database Integration | Regression Analysis</p>
 </div>
 """, unsafe_allow_html=True)
 
@@ -227,6 +369,7 @@ if page == "Project Overview":
     col1, col2 = st.columns(2)
 
     with col1:
+
         st.markdown("""
         - Explore the superconductors dataset.
         - Understand material properties.
@@ -235,6 +378,7 @@ if page == "Project Overview":
         """)
 
     with col2:
+
         st.markdown("""
         - Train regression models.
         - Compare model performance.
@@ -247,6 +391,7 @@ if page == "Project Overview":
     col1, col2 = st.columns(2)
 
     with col1:
+
         st.markdown("""
         <div class="info-card">
             <h4>Linear Regression</h4>
@@ -256,6 +401,7 @@ if page == "Project Overview":
         """, unsafe_allow_html=True)
 
     with col2:
+
         st.markdown("""
         <div class="info-card">
             <h4>Random Forest Regression</h4>
@@ -277,15 +423,21 @@ elif page == "Dataset Overview":
     )
 
     total_records = len(df)
+
     total_columns = len(df.columns)
+
     missing_values = int(df.isnull().sum().sum())
+
     duplicates = int(df.duplicated().sum())
 
     col1, col2, col3, col4 = st.columns(4)
 
     col1.metric("Total Records", f"{total_records:,}")
+
     col2.metric("Total Columns", total_columns)
+
     col3.metric("Missing Values", missing_values)
+
     col4.metric("Duplicate Rows", duplicates)
 
     st.markdown("### Dataset Preview")
@@ -300,11 +452,20 @@ elif page == "Dataset Overview":
     col1, col2 = st.columns(2)
 
     with col1:
-        st.write("**Number of input features:**", total_columns - 1)
-        st.write("**Target variable:** `critical_temp`")
+
+        st.write(
+            "**Number of input features:**",
+            total_columns - 1
+        )
+
+        st.write(
+            "**Target variable:** `critical_temp`"
+        )
 
     with col2:
+
         st.write("**Dataset shape:**", df.shape)
+
         st.write("**Missing values:**", missing_values)
 
     st.markdown("### Statistical Summary")
@@ -338,7 +499,9 @@ elif page == "Data Visualization":
         x="critical_temp",
         nbins=50,
         title="Distribution of Critical Temperature",
-        labels={"critical_temp": "Critical Temperature (K)"}
+        labels={
+            "critical_temp": "Critical Temperature (K)"
+        }
     )
 
     fig.update_layout(
@@ -347,7 +510,10 @@ elif page == "Data Visualization":
         yaxis_title="Number of Materials"
     )
 
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(
+        fig,
+        use_container_width=True
+    )
 
     st.markdown("### Critical Temperature Boxplot")
 
@@ -355,12 +521,19 @@ elif page == "Data Visualization":
         df,
         y="critical_temp",
         title="Critical Temperature Boxplot",
-        labels={"critical_temp": "Critical Temperature (K)"}
+        labels={
+            "critical_temp": "Critical Temperature (K)"
+        }
     )
 
-    fig.update_layout(template="plotly_white")
+    fig.update_layout(
+        template="plotly_white"
+    )
 
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(
+        fig,
+        use_container_width=True
+    )
 
     st.markdown("### Feature Relationship")
 
@@ -391,13 +564,20 @@ elif page == "Data Visualization":
         opacity=0.5
     )
 
-    fig.update_layout(template="plotly_white")
+    fig.update_layout(
+        template="plotly_white"
+    )
 
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(
+        fig,
+        use_container_width=True
+    )
 
     st.markdown("### Correlation Heatmap")
 
-    correlation_features = available_features + ["critical_temp"]
+    correlation_features = (
+        available_features + ["critical_temp"]
+    )
 
     correlation = df[correlation_features].corr()
 
@@ -408,9 +588,14 @@ elif page == "Data Visualization":
         title="Correlation Between Selected Features"
     )
 
-    fig.update_layout(template="plotly_white")
+    fig.update_layout(
+        template="plotly_white"
+    )
 
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(
+        fig,
+        use_container_width=True
+    )
 
 
 # ==================================================
@@ -440,39 +625,47 @@ elif page == "Model Comparison":
             use_container_width=True
         )
 
-        st.markdown("### R² Score Comparison")
+        # R2 score chart
 
-        if "Model" in results.columns and "R2" in results.columns:
+        r2_column = None
 
-            fig = px.bar(
-                results,
-                x="Model",
-                y="R2",
-                title="R² Score Comparison",
-                text_auto=".4f"
-            )
+        if "R2" in results.columns:
 
-            fig.update_layout(template="plotly_white")
+            r2_column = "R2"
 
-            st.plotly_chart(fig, use_container_width=True)
+        elif "R2 Score" in results.columns:
 
-        elif "Model" in results.columns and "R2 Score" in results.columns:
+            r2_column = "R2 Score"
+
+        if "Model" in results.columns and r2_column:
+
+            st.markdown("### R² Score Comparison")
 
             fig = px.bar(
                 results,
                 x="Model",
-                y="R2 Score",
+                y=r2_column,
                 title="R² Score Comparison",
                 text_auto=".4f"
             )
 
-            fig.update_layout(template="plotly_white")
+            fig.update_layout(
+                template="plotly_white"
+            )
 
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(
+                fig,
+                use_container_width=True
+            )
 
-        st.markdown("### MAE Comparison")
+        # MAE chart
 
-        if "Model" in results.columns and "MAE" in results.columns:
+        if (
+            "Model" in results.columns
+            and "MAE" in results.columns
+        ):
+
+            st.markdown("### MAE Comparison")
 
             fig = px.bar(
                 results,
@@ -482,9 +675,14 @@ elif page == "Model Comparison":
                 text_auto=".2f"
             )
 
-            fig.update_layout(template="plotly_white")
+            fig.update_layout(
+                template="plotly_white"
+            )
 
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(
+                fig,
+                use_container_width=True
+            )
 
         st.success(
             "Random Forest Regression achieved better "
@@ -492,6 +690,7 @@ elif page == "Model Comparison":
         )
 
     else:
+
         st.warning(
             "model_results.csv was not found in the project folder."
         )
@@ -506,7 +705,10 @@ elif page == "Model Comparison":
         )
 
     else:
-        st.info("Actual vs Predicted graph is not available.")
+
+        st.info(
+            "Actual vs Predicted graph is not available."
+        )
 
 
 # ==================================================
@@ -533,7 +735,10 @@ elif page == "Feature Importance":
         )
 
     else:
-        st.warning("Feature importance graph was not found.")
+
+        st.warning(
+            "Feature importance graph was not found."
+        )
 
     st.markdown("### Important Note")
 
@@ -567,7 +772,9 @@ elif page == "Prediction":
 
         feature_names = list(feature_names)
 
-        st.success("Random Forest prediction model loaded successfully.")
+        st.success(
+            "Random Forest prediction model loaded successfully."
+        )
 
         st.markdown("### Enter Material Properties")
 
@@ -578,12 +785,17 @@ elif page == "Prediction":
 
         sample = []
 
-        # Divide the features into groups for easier input
         group_size = 10
 
-        for start in range(0, len(feature_names), group_size):
+        for start in range(
+            0,
+            len(feature_names),
+            group_size
+        ):
 
-            group = feature_names[start:start + group_size]
+            group = feature_names[
+                start:start + group_size
+            ]
 
             group_number = (start // group_size) + 1
 
@@ -598,9 +810,17 @@ elif page == "Prediction":
 
                     column = columns[index % 2]
 
-                    median_value = float(df[feature].median())
-                    minimum_value = float(df[feature].min())
-                    maximum_value = float(df[feature].max())
+                    median_value = float(
+                        df[feature].median()
+                    )
+
+                    minimum_value = float(
+                        df[feature].min()
+                    )
+
+                    maximum_value = float(
+                        df[feature].max()
+                    )
 
                     if minimum_value == maximum_value:
 
@@ -630,7 +850,10 @@ elif page == "Prediction":
             use_container_width=True
         ):
 
-            input_array = np.array(sample, dtype=float)
+            input_array = np.array(
+                sample,
+                dtype=float
+            )
 
             prediction = predict_temperature(
                 input_array,
@@ -642,7 +865,10 @@ elif page == "Prediction":
                 <div class="prediction-box">
                     <h3>Predicted Critical Temperature</h3>
                     <h1>{prediction:.2f} K</h1>
-                    <p>Estimated using the trained Random Forest Regression model.</p>
+                    <p>
+                        Estimated using the trained
+                        Random Forest Regression model.
+                    </p>
                 </div>
                 """,
                 unsafe_allow_html=True
@@ -672,12 +898,14 @@ elif page == "Prediction":
 
     except Exception as error:
 
-        st.error(f"Prediction error: {error}")
+        st.error(
+            f"Prediction error: {error}"
+        )
 
 
-# --------------------------------------------------
+# ==================================================
 # FOOTER
-# --------------------------------------------------
+# ==================================================
 
 st.markdown("""
 <div class="footer">
@@ -685,6 +913,8 @@ st.markdown("""
         Superconductor Critical Temperature Prediction
         | Machine Learning Project
     </p>
-    <p>Linear Regression • Random Forest Regression • Streamlit</p>
+    <p>
+        Linear Regression • Random Forest Regression • Streamlit
+    </p>
 </div>
 """, unsafe_allow_html=True)
